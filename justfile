@@ -260,7 +260,7 @@ test-postgres:
 [group('test')]
 test-postgres-toxiproxy:
     @echo "Running toxiproxy-backed scheduler tests..."
-    cargo test -p czar-core --test scheduler_processing_behavior_test toxiproxy -- --ignored --nocapture
+    cargo test -p czar-tests --test scheduler_processing_behavior_test toxiproxy -- --ignored --nocapture
 
 # Run a specific test by name
 [group('test')]
