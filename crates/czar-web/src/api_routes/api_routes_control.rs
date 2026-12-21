@@ -11,7 +11,7 @@ use czar_core::models::{RunStatus, TaskStatus};
 use czar_core::schedule_processor::next_scheduled_at;
 use czar_core::services::commands::{self, PauseOutcome};
 
-use crate::api::{ApiServer, StateUpdate, is_not_found};
+use crate::api::{ApiServer, StateUpdate};
 use crate::api_helpers::command_error_response;
 use crate::api_routes::load_visible_workflow;
 
@@ -62,90 +62,31 @@ pub(crate) async fn pause_task(
     State(api): State<ApiServer>,
     Path(id): Path<String>,
 ) -> impl IntoResponse {
-    let task_id = match Uuid::parse_str(&id) {
-        Ok(tid) => tid,
-        Err(_) => return StatusCode::BAD_REQUEST.into_response(),
+    let Ok(task_id) = Uuid::parse_str(&id) else {
+        return StatusCode::BAD_REQUEST.into_response();
     };
-    let (run_id, _) = match api.db.get_task_identity(task_id).await {
-        Ok(val) => val,
-        Err(err) if is_not_found(&err) => return StatusCode::NOT_FOUND.into_response(),
-        Err(_) => return StatusCode::INTERNAL_SERVER_ERROR.into_response(),
-    };
-    let tasks = match api.db.list_tasks(run_id).await {
-        Ok(tasks) => tasks,
-        Err(_) => return StatusCode::INTERNAL_SERVER_ERROR.into_response(),
-    };
-    let task = match tasks.into_iter().find(|t| t.id == task_id) {
-        Some(task) => task,
-        None => return StatusCode::NOT_FOUND.into_response(),
-    };
-    match task.status() {
-        TaskStatus::Pending => {}
-        TaskStatus::Paused => return StatusCode::OK.into_response(),
-        TaskStatus::Dispatched | TaskStatus::Running => {
-            return StatusCode::CONFLICT.into_response();
+    match commands::pause_task(&*api.db, task_id).await {
+        Ok((run_id, PauseOutcome::Paused)) => {
+            broadcast_task(&api, run_id, task_id, TaskStatus::Paused);
         }
-        _ => return StatusCode::CONFLICT.into_response(),
+        Ok((_, PauseOutcome::AlreadyPaused)) => {}
+        Err(err) => return command_error_response(err),
     }
-    match api
-        .db
-        .update_task_status(task_id, TaskStatus::Paused, None, None)
-        .await
-    {
-        Ok(_) => {
-            let _ = api.broadcast_tx.send(StateUpdate::TaskUpdated {
-                run_id: run_id.to_string(),
-                task_id: id.clone(),
-                status: TaskStatus::Paused.as_str().to_string(),
-            });
-            StatusCode::OK.into_response()
-        }
-        Err(err) if is_not_found(&err) => StatusCode::NOT_FOUND.into_response(),
-        Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
-    }
+    StatusCode::OK.into_response()
 }
 
 pub(crate) async fn resume_task(
     State(api): State<ApiServer>,
     Path(id): Path<String>,
 ) -> impl IntoResponse {
-    let task_id = match Uuid::parse_str(&id) {
-        Ok(tid) => tid,
-        Err(_) => return StatusCode::BAD_REQUEST.into_response(),
+    let Ok(task_id) = Uuid::parse_str(&id) else {
+        return StatusCode::BAD_REQUEST.into_response();
     };
-    let (run_id, _) = match api.db.get_task_identity(task_id).await {
-        Ok(val) => val,
-        Err(err) if is_not_found(&err) => return StatusCode::NOT_FOUND.into_response(),
-        Err(_) => return StatusCode::INTERNAL_SERVER_ERROR.into_response(),
-    };
-    let tasks = match api.db.list_tasks(run_id).await {
-        Ok(tasks) => tasks,
-        Err(_) => return StatusCode::INTERNAL_SERVER_ERROR.into_response(),
-    };
-    let task = match tasks.into_iter().find(|t| t.id == task_id) {
-        Some(task) => task,
-        None => return StatusCode::NOT_FOUND.into_response(),
-    };
-    match task.status() {
-        TaskStatus::Paused => {}
-        _ => return StatusCode::CONFLICT.into_response(),
+    match commands::resume_task(&*api.db, task_id).await {
+        Ok(run_id) => broadcast_task(&api, run_id, task_id, TaskStatus::Pending),
+        Err(err) => return command_error_response(err),
     }
-    match api
-        .db
-        .update_task_status(task_id, TaskStatus::Pending, None, None)
-        .await
-    {
-        Ok(_) => {
-            let _ = api.broadcast_tx.send(StateUpdate::TaskUpdated {
-                run_id: run_id.to_string(),
-                task_id: id.clone(),
-                status: TaskStatus::Pending.as_str().to_string(),
-            });
-            StatusCode::OK.into_response()
-        }
-        Err(err) if is_not_found(&err) => StatusCode::NOT_FOUND.into_response(),
-        Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
-    }
+    StatusCode::OK.into_response()
 }
 
 #[derive(Default, Deserialize)]
@@ -213,6 +154,14 @@ pub(crate) async fn update_workflow_schedule(
 fn broadcast_run(api: &ApiServer, run_id: Uuid, status: RunStatus) {
     let _ = api.broadcast_tx.send(StateUpdate::RunUpdated {
         run_id: run_id.to_string(),
+        status: status.as_str().to_string(),
+    });
+}
+
+fn broadcast_task(api: &ApiServer, run_id: Uuid, task_id: Uuid, status: TaskStatus) {
+    let _ = api.broadcast_tx.send(StateUpdate::TaskUpdated {
+        run_id: run_id.to_string(),
+        task_id: task_id.to_string(),
         status: status.as_str().to_string(),
     });
 }

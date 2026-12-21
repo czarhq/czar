@@ -2,7 +2,7 @@ use uuid::Uuid;
 
 use super::{CommandError, CommandResult};
 use crate::database::Database;
-use crate::models::{RunStatus, TaskStatus, json_inner};
+use crate::models::{RunStatus, Task, TaskStatus, json_inner};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PauseOutcome {
@@ -73,4 +73,46 @@ pub async fn resume_run(db: &dyn Database, run_id: Uuid) -> CommandResult<RunSta
     };
     db.update_run_status(run_id, new_status, None).await?;
     Ok(new_status)
+}
+
+/// Returns the Task's Run too, for the caller's broadcast.
+pub async fn pause_task(db: &dyn Database, task_id: Uuid) -> CommandResult<(Uuid, PauseOutcome)> {
+    let task = find_task(db, task_id).await?;
+    match task.status() {
+        TaskStatus::Pending => {}
+        TaskStatus::Paused => return Ok((task.run_id, PauseOutcome::AlreadyPaused)),
+        _ => {
+            return Err(CommandError::Conflict(format!(
+                "task '{}' is {}; only a pending task can be paused",
+                task.task_name,
+                task.status_str()
+            )));
+        }
+    }
+    db.update_task_status(task_id, TaskStatus::Paused, None, None)
+        .await?;
+    Ok((task.run_id, PauseOutcome::Paused))
+}
+
+pub async fn resume_task(db: &dyn Database, task_id: Uuid) -> CommandResult<Uuid> {
+    let task = find_task(db, task_id).await?;
+    if task.status() != TaskStatus::Paused {
+        return Err(CommandError::Conflict(format!(
+            "task '{}' is {}, not paused",
+            task.task_name,
+            task.status_str()
+        )));
+    }
+    db.update_task_status(task_id, TaskStatus::Pending, None, None)
+        .await?;
+    Ok(task.run_id)
+}
+
+async fn find_task(db: &dyn Database, task_id: Uuid) -> CommandResult<Task> {
+    let (run_id, _) = db.get_task_identity(task_id).await?;
+    db.list_tasks(run_id)
+        .await?
+        .into_iter()
+        .find(|task| task.id == task_id)
+        .ok_or_else(|| CommandError::NotFound(format!("task not found: {task_id}")))
 }
