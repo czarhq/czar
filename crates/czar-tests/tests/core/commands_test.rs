@@ -9,7 +9,7 @@ use czar_core::database::{
     WorkflowSnapshotRepository,
 };
 use czar_core::models::{RunStatus, TaskStatus, Workflow};
-use czar_core::services::commands;
+use czar_core::services::commands::{self, CommandError, PauseOutcome};
 use czar_store::SqliteDatabase;
 
 #[tokio::test]
@@ -31,6 +31,39 @@ async fn cancel_records_cancelled_task_states() -> Result<()> {
         .collect();
     names.sort();
     assert_eq!(names, ["a", "b"]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn pause_and_resume_a_run() -> Result<()> {
+    let db = setup().await?;
+    let workflow = create_workflow(&db, "pause_resume").await?;
+    let run = db.create_run(workflow.id, "test").await?;
+
+    assert_eq!(
+        commands::pause_run(&*db, run.id).await?,
+        PauseOutcome::Paused
+    );
+    assert_eq!(
+        commands::pause_run(&*db, run.id).await?,
+        PauseOutcome::AlreadyPaused
+    );
+    // No Tasks built yet, so it goes back to pending.
+    assert_eq!(
+        commands::resume_run(&*db, run.id).await?,
+        RunStatus::Pending
+    );
+    assert!(matches!(
+        commands::resume_run(&*db, run.id).await,
+        Err(CommandError::Conflict(_))
+    ));
+
+    db.update_run_status(run.id, RunStatus::Success, None)
+        .await?;
+    assert!(matches!(
+        commands::pause_run(&*db, run.id).await,
+        Err(CommandError::Conflict(_))
+    ));
     Ok(())
 }
 

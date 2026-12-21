@@ -6,7 +6,7 @@ use crate::database::is_not_found;
 
 mod control;
 
-pub use control::cancel_run;
+pub use control::{PauseOutcome, cancel_run, pause_run, resume_run};
 
 #[derive(Debug, Error)]
 pub enum CommandError {
