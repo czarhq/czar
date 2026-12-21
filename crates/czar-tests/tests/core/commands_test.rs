@@ -67,6 +67,61 @@ async fn pause_and_resume_a_run() -> Result<()> {
     Ok(())
 }
 
+#[tokio::test]
+async fn retry_resets_failed_tasks_and_what_they_skipped() -> Result<()> {
+    let db = setup().await?;
+    let workflow = create_workflow(&db, "retry").await?;
+    let run = db.create_run(workflow.id, "test").await?;
+    db.batch_create_dag_tasks(
+        run.id,
+        &[
+            new_task(0, "extract", &[]),
+            new_task(1, "load", &["extract"]),
+            new_task(2, "report", &["load"]),
+            new_task(3, "other", &[]),
+        ],
+    )
+    .await?;
+    let tasks = db.list_tasks(run.id).await?;
+    let id = |name: &str| tasks.iter().find(|t| t.task_name == name).unwrap().id;
+    db.update_task_status(id("extract"), TaskStatus::Success, None, None)
+        .await?;
+    db.update_task_status(id("load"), TaskStatus::Failed, None, Some("boom"))
+        .await?;
+    db.update_task_status(id("report"), TaskStatus::Skipped, None, None)
+        .await?;
+    db.update_task_status(id("other"), TaskStatus::Success, None, None)
+        .await?;
+    db.update_run_status(run.id, RunStatus::Failed, None)
+        .await?;
+
+    let reset = commands::retry_run(&*db, run.id, None).await?;
+
+    assert_eq!(reset, ["load", "report"]);
+    assert_eq!(db.get_run(run.id).await?.status(), RunStatus::Pending);
+    let tasks = db.list_tasks(run.id).await?;
+    let status = |name: &str| tasks.iter().find(|t| t.task_name == name).unwrap().status();
+    assert_eq!(status("extract"), TaskStatus::Success);
+    assert_eq!(status("load"), TaskStatus::Pending);
+    assert_eq!(status("report"), TaskStatus::Pending);
+    assert_eq!(status("other"), TaskStatus::Success);
+
+    // Nothing failed any more, and a task that didn't fail isn't a root.
+    assert!(matches!(
+        commands::retry_run(&*db, run.id, None).await,
+        Err(CommandError::Conflict(_))
+    ));
+    assert!(matches!(
+        commands::retry_run(&*db, run.id, Some("extract")).await,
+        Err(CommandError::Conflict(_))
+    ));
+    assert!(matches!(
+        commands::retry_run(&*db, run.id, Some("missing")).await,
+        Err(CommandError::Invalid(_))
+    ));
+    Ok(())
+}
+
 async fn setup() -> Result<Arc<SqliteDatabase>> {
     let db = Arc::new(SqliteDatabase::new(":memory:").await?);
     db.run_migrations().await?;

@@ -1,7 +1,6 @@
 use anyhow::{Result, anyhow};
 use clap::{Args, Subcommand};
 use serde_json::Value;
-use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 
 use super::execute::Execute;
@@ -9,7 +8,7 @@ use crate::bootstrap;
 use crate::commands::selection_spec::FlowSelectionArgs;
 use crate::commands::trigger::{build_flow_selection, build_run_launch_json};
 use czar_core::database::{Database, RunListQuery};
-use czar_core::models::{RunStatus, TaskStatus};
+use czar_core::models::RunStatus;
 use czar_core::services::commands::{self, PauseOutcome};
 use czar_core::workflow::ValidationOptions;
 use uuid::Uuid;
@@ -414,105 +413,11 @@ impl RunRetry {
         D: Database + 'static,
     {
         let run_id: Uuid = self.run_id.parse()?;
-        let tasks = db.list_tasks(run_id).await?;
-        if tasks.is_empty() {
-            return Err(anyhow!("no tasks found for run {}", run_id));
-        }
-
-        let task_map: HashMap<String, czar_core::models::Task> = tasks
-            .iter()
-            .cloned()
-            .map(|task| (task.task_name.clone(), task))
-            .collect();
-
-        let root_names = if let Some(selector) = self.task.as_deref() {
-            let task = tasks
-                .iter()
-                .find(|task| task.task_name == selector || task.id.to_string() == selector)
-                .ok_or_else(|| {
-                    anyhow!(
-                        "no task named or identified by '{}' in run {}",
-                        selector,
-                        run_id
-                    )
-                })?;
-
-            if !matches!(task.status(), TaskStatus::Failed | TaskStatus::Cancelled) {
-                return Err(anyhow!(
-                    "task '{}' is {}, so retry expects a failed or cancelled task root",
-                    task.task_name,
-                    task.status_str()
-                ));
-            }
-
-            vec![task.task_name.clone()]
-        } else {
-            let names: Vec<String> = tasks
-                .iter()
-                .filter(|task| matches!(task.status(), TaskStatus::Failed | TaskStatus::Cancelled))
-                .map(|task| task.task_name.clone())
-                .collect();
-            if names.is_empty() {
-                return Err(anyhow!(
-                    "run {} has no failed or cancelled tasks to retry",
-                    run_id
-                ));
-            }
-            names
-        };
-
-        let reverse_deps = build_reverse_dependencies(&tasks);
-        let mut reset_names: HashSet<String> = HashSet::new();
-        let mut queue: VecDeque<String> = root_names.iter().cloned().collect();
-        while let Some(task_name) = queue.pop_front() {
-            if !reset_names.insert(task_name.clone()) {
-                continue;
-            }
-            if let Some(children) = reverse_deps.get(&task_name) {
-                for child in children {
-                    if let Some(task) = task_map.get(child)
-                        && matches!(
-                            task.status(),
-                            TaskStatus::Failed | TaskStatus::Skipped | TaskStatus::Cancelled
-                        )
-                    {
-                        queue.push_back(child.clone());
-                    }
-                }
-            }
-        }
-
-        let mut reset_tasks = Vec::new();
-        for name in &reset_names {
-            let task = task_map
-                .get(name)
-                .ok_or_else(|| anyhow!("task '{}' disappeared during retry planning", name))?;
-            db.reset_task_for_retry(task.id, Some("manual retry"), None)
-                .await?;
-            reset_tasks.push(task.task_name.clone());
-        }
-
-        reset_tasks.sort();
-        db.update_run_status(run_id, czar_core::models::RunStatus::Pending, None)
-            .await?;
-
+        let reset_tasks = commands::retry_run(&*db, run_id, self.task.as_deref()).await?;
         println!("✓ Reset run {} for retry", run_id);
         println!("  Tasks reset: {}", reset_tasks.join(", "));
         Ok(())
     }
-}
-
-fn build_reverse_dependencies(tasks: &[czar_core::models::Task]) -> HashMap<String, Vec<String>> {
-    let mut reverse = HashMap::new();
-    for task in tasks {
-        for dep in &task.depends_on {
-            reverse
-                .entry(dep.clone())
-                .or_insert_with(Vec::new)
-                .push(task.task_name.clone());
-        }
-    }
-    reverse
 }
 
 pub(crate) fn parse_var_override(raw: &str) -> Result<(String, String), String> {
