@@ -21,6 +21,7 @@ async fn setup() -> (axum::Router, Arc<SqliteDatabase>) {
     (app, db)
 }
 
+/// An answer that isn't JSON, such as an error's text, comes back as a string.
 async fn request_json(
     app: &axum::Router,
     method: Method,
@@ -43,10 +44,10 @@ async fn request_json(
     let bytes = to_bytes(response.into_body(), usize::MAX)
         .await
         .expect("body");
-    let json = if bytes.is_empty() {
-        Value::Null
-    } else {
-        serde_json::from_slice(&bytes).expect("json")
+    let json = match bytes.is_empty() {
+        true => Value::Null,
+        false => serde_json::from_slice(&bytes)
+            .unwrap_or_else(|_| Value::String(String::from_utf8_lossy(&bytes).into_owned())),
     };
     (status, json)
 }
@@ -210,6 +211,20 @@ tasks:
     let updated = db.get_workflow("api_workflow").await.expect("workflow");
     assert_eq!(updated.schedule.as_deref(), Some("*/5 * * * *"));
     assert!(updated.schedule_enabled);
+    let next = updated.next_scheduled_at.expect("next scheduled time");
+    assert!(next > chrono::Utc::now());
+    assert!(next <= chrono::Utc::now() + chrono::Duration::minutes(5));
+
+    let (status, _) = request_json(
+        &app,
+        Method::PATCH,
+        "/api/workflows/api_workflow/schedule",
+        Some(json!({ "schedule": "every tuesday", "enabled": true })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let unchanged = db.get_workflow("api_workflow").await.expect("workflow");
+    assert_eq!(unchanged.schedule.as_deref(), Some("*/5 * * * *"));
 }
 
 #[tokio::test]

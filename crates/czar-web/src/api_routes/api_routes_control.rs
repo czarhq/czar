@@ -8,6 +8,7 @@ use serde::Deserialize;
 use uuid::Uuid;
 
 use czar_core::models::{RunStatus, TaskStatus, json_inner};
+use czar_core::schedule_processor::next_scheduled_at;
 
 use crate::api::{ApiServer, StateUpdate, is_not_found};
 use crate::api_routes::load_visible_workflow;
@@ -242,11 +243,45 @@ pub(crate) async fn update_workflow_schedule(
         Err(_) => return StatusCode::NOT_FOUND.into_response(),
     };
 
+    let now = chrono::Utc::now();
+    let next_run = match payload
+        .schedule
+        .as_deref()
+        .map(|schedule| next_scheduled_at(schedule, now))
+        .transpose()
+    {
+        Ok(next_run) => next_run,
+        Err(err) => {
+            return (
+                StatusCode::BAD_REQUEST,
+                format!("Invalid cron expression: {err}"),
+            )
+                .into_response();
+        }
+    };
+
     if api
         .db
         .update_workflow_schedule(workflow.id, payload.schedule.as_deref(), payload.enabled)
         .await
         .is_err()
+    {
+        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+    }
+
+    // The stored next run time still belongs to the old schedule.
+    let schedule_changed = payload.schedule != workflow.schedule;
+    if payload.enabled
+        && (schedule_changed || !workflow.schedule_enabled)
+        && api
+            .db
+            .update_workflow_schedule_times(
+                workflow.id,
+                workflow.last_scheduled_at.unwrap_or(now),
+                next_run,
+            )
+            .await
+            .is_err()
     {
         return StatusCode::INTERNAL_SERVER_ERROR.into_response();
     }
