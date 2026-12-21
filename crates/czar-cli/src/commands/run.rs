@@ -10,7 +10,7 @@ use crate::commands::selection_spec::FlowSelectionArgs;
 use crate::commands::trigger::{build_flow_selection, build_run_launch_json};
 use czar_core::database::{Database, RunListQuery};
 use czar_core::models::{RunStatus, TaskStatus};
-use czar_core::services::commands;
+use czar_core::services::commands::{self, PauseOutcome};
 use czar_core::workflow::ValidationOptions;
 use uuid::Uuid;
 
@@ -63,6 +63,12 @@ pub enum RunAction {
 
     /// Cancel a run
     Cancel(RunCancel),
+
+    /// Pause a run: it starts no new tasks until resumed
+    Pause(RunPause),
+
+    /// Resume a paused run
+    Resume(RunResume),
 
     /// Reset failed portions of a run back to pending
     Retry(RunRetry),
@@ -119,6 +125,8 @@ impl RunAction {
             RunAction::Status(cmd) => cmd.execute(db).await,
             RunAction::Logs(cmd) => cmd.execute(db).await,
             RunAction::Cancel(cmd) => cmd.execute(db).await,
+            RunAction::Pause(cmd) => cmd.execute(db).await,
+            RunAction::Resume(cmd) => cmd.execute(db).await,
             RunAction::Retry(cmd) => cmd.execute(db).await,
         }
     }
@@ -348,6 +356,44 @@ impl RunCancel {
         let run_id: Uuid = self.run_id.parse()?;
         commands::cancel_run(&*db, run_id).await?;
         println!("✓ Cancelled run: {}", run_id);
+        Ok(())
+    }
+}
+
+#[derive(Args, Default)]
+pub struct RunPause {
+    /// Run ID
+    pub run_id: String,
+}
+
+impl RunPause {
+    async fn execute<D>(self, db: Arc<D>) -> Result<()>
+    where
+        D: Database + 'static,
+    {
+        let run_id: Uuid = self.run_id.parse()?;
+        match commands::pause_run(&*db, run_id).await? {
+            PauseOutcome::Paused => println!("✓ Paused run: {}", run_id),
+            PauseOutcome::AlreadyPaused => println!("Run {} is already paused", run_id),
+        }
+        Ok(())
+    }
+}
+
+#[derive(Args, Default)]
+pub struct RunResume {
+    /// Run ID
+    pub run_id: String,
+}
+
+impl RunResume {
+    async fn execute<D>(self, db: Arc<D>) -> Result<()>
+    where
+        D: Database + 'static,
+    {
+        let run_id: Uuid = self.run_id.parse()?;
+        let status = commands::resume_run(&*db, run_id).await?;
+        println!("✓ Resumed run: {} ({})", run_id, status.as_str());
         Ok(())
     }
 }
