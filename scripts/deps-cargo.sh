@@ -35,13 +35,14 @@ case "$command_name" in
     cargo deny check advisories -W unmaintained
     ;;
   update)
-    # --publish-time is unstable; RUSTC_BOOTSTRAP lets stable cargo accept it.
+    # cargo applies the 7-day rule itself (.cargo/config.toml), from 1.100 on.
+    if ! printf '1.100.0\n%s\n' "$(cargo --version | cut -d' ' -f2)" | sort -V -C; then
+      echo "deps-update needs cargo 1.100 or newer: older ones ignore the 7-day rule" >&2
+      exit 1
+    fi
     for manifest in $(cargo_manifests); do
-      echo "==> ${manifest#$ROOT_DIR/} (published before $CZAR_UV_EXCLUDE_NEWER)"
-      RUSTC_BOOTSTRAP=1 cargo generate-lockfile \
-        -Zunstable-options \
-        --publish-time "$CZAR_UV_EXCLUDE_NEWER" \
-        --manifest-path "$manifest"
+      echo "==> ${manifest#$ROOT_DIR/}"
+      cargo generate-lockfile --manifest-path "$manifest"
     done
     ;;
   update-crate)

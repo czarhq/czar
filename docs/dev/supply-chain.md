@@ -35,11 +35,11 @@ What they use:
 
 `just deps-update` refreshes every lockfile to the newest releases that fit the manifest ranges and are at least 7 days old:
 
-- Rust: `cargo generate-lockfile --publish-time <cutoff>` for the workspace and `examples/workflows/polyglot/rust_tasks`. `--publish-time` is still an unstable cargo flag, so the script sets `RUSTC_BOOTSTRAP=1` for that one command. That lets the stable toolchain accept it; no nightly install is needed, and nothing is compiled with unstable features. If a future cargo renames or stabilizes the flag, this step fails loudly rather than skipping the gate.
+- Rust: `cargo generate-lockfile` for the workspace and `examples/workflows/polyglot/rust_tasks`. The age gate comes from `global-min-publish-age` in `.cargo/config.toml`, which needs cargo 1.100 or newer; the script stops on an older one.
 - Python: `uv lock --upgrade` for every locked project; the age gate comes from each `pyproject.toml`.
 - JS: `pnpm update` for each project; the age gate comes from `minimumReleaseAge`. This also raises the `^` floors in `package.json`.
 
-Cargo doesn't apply the rule to a hand-run `cargo update` or `cargo add` yet: `.cargo/config.toml` sets `global-min-publish-age = "7 days"`, which cargo enforces only from 1.100 (2026-11-12). Until then `just freshness`, and CI on every pull request, run `scripts/deps-age-check.py`: it finds the crate versions that are new in any `Cargo.lock` compared with `origin/main` and fails if crates.io published one less than 7 days ago. `just deps-update-crate <crate>` moves one crate to its newest release that passes.
+The same setting covers a hand-run `cargo update` or `cargo add`, but cargo before 1.100 ignores it. So `just freshness`, and CI on every pull request, also run `scripts/deps-age-check.py`: it finds the crate versions that are new in any `Cargo.lock` compared with `origin/main` and fails if crates.io published one less than 7 days ago. `just deps-update-crate <crate>` moves one crate to its newest release that passes.
 
 Some fixes can't wait 7 days, typically a security advisory whose fixed release is new. Then add an entry to [deps-age-exceptions.toml](../../deps-age-exceptions.toml): the crates it covers, the reason, and the date until which it applies (when the release is 7 days old; delete the entry after that). The check then lists those versions as allowed instead of failing. Python and JS have the same escape in their own settings: `exclude-newer-package` in a `pyproject.toml`, `minimumReleaseAgeExclude` in a `pnpm-workspace.yaml`.
 
