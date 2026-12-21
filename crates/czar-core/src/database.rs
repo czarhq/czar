@@ -458,3 +458,10 @@ pub trait Database:
     // Migration operations
     async fn run_migrations(&self) -> anyhow::Result<()>;
 }
+
+/// Whether `err` means the row doesn't exist. The databases have no error type
+/// for it, so this looks at the message.
+pub fn is_not_found(err: &anyhow::Error) -> bool {
+    let msg = err.to_string().to_lowercase();
+    msg.contains("row not found") || msg.contains("no rows") || msg.contains("not found")
+}

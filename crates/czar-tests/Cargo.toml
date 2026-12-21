@@ -5,6 +5,10 @@ edition.workspace = true
 publish = false
 
 [[test]]
+name = "commands_test"
+path = "tests/core/commands_test.rs"
+
+[[test]]
 name = "compiled_workflow_test"
 path = "tests/core/compiled_workflow_test.rs"
 

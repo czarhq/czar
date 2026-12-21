@@ -10,6 +10,7 @@ use crate::commands::selection_spec::FlowSelectionArgs;
 use crate::commands::trigger::{build_flow_selection, build_run_launch_json};
 use czar_core::database::{Database, RunListQuery};
 use czar_core::models::{RunStatus, TaskStatus};
+use czar_core::services::commands;
 use czar_core::workflow::ValidationOptions;
 use uuid::Uuid;
 
@@ -345,7 +346,7 @@ impl RunCancel {
         D: Database + 'static,
     {
         let run_id: Uuid = self.run_id.parse()?;
-        db.cancel_run(run_id).await?;
+        commands::cancel_run(&*db, run_id).await?;
         println!("✓ Cancelled run: {}", run_id);
         Ok(())
     }

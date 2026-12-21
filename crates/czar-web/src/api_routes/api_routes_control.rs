@@ -7,55 +7,26 @@ use axum::{
 use serde::Deserialize;
 use uuid::Uuid;
 
-use czar_core::models::{RunStatus, TaskStatus, json_inner};
+use czar_core::models::{RunStatus, TaskStatus};
 use czar_core::schedule_processor::next_scheduled_at;
+use czar_core::services::commands;
 
 use crate::api::{ApiServer, StateUpdate, is_not_found};
+use crate::api_helpers::command_error_response;
 use crate::api_routes::load_visible_workflow;
 
 pub(crate) async fn cancel_run(
     State(api): State<ApiServer>,
     Path(id): Path<String>,
 ) -> impl IntoResponse {
-    let run_id = match Uuid::parse_str(&id) {
-        Ok(rid) => rid,
-        Err(_) => return StatusCode::BAD_REQUEST.into_response(),
+    let Ok(run_id) = Uuid::parse_str(&id) else {
+        return StatusCode::BAD_REQUEST.into_response();
     };
-    let run = match api.db.get_run(run_id).await {
-        Ok(run) => run,
-        Err(err) if is_not_found(&err) => return StatusCode::NOT_FOUND.into_response(),
-        Err(_) => return StatusCode::INTERNAL_SERVER_ERROR.into_response(),
-    };
-    match api.db.cancel_run(run_id).await {
-        Ok(_) => {
-            if let Ok(tasks) = api.db.list_tasks(run_id).await {
-                for task in tasks {
-                    if matches!(task.status(), TaskStatus::Cancelled) {
-                        let _ = api
-                            .db
-                            .upsert_workflow_task_state(
-                                run.workflow_id,
-                                &task.task_name,
-                                TaskStatus::Cancelled,
-                                run_id,
-                                task.id,
-                                task.output.as_ref().map(|v| json_inner(v).clone()),
-                                task.error.as_deref(),
-                                task.finished_at,
-                            )
-                            .await;
-                    }
-                }
-            }
-            let _ = api.broadcast_tx.send(StateUpdate::RunUpdated {
-                run_id: id.clone(),
-                status: RunStatus::Cancelled.as_str().to_string(),
-            });
-            StatusCode::OK.into_response()
-        }
-        Err(err) if is_not_found(&err) => StatusCode::NOT_FOUND.into_response(),
-        Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+    if let Err(err) = commands::cancel_run(&*api.db, run_id).await {
+        return command_error_response(err);
     }
+    broadcast_run(&api, run_id, RunStatus::Cancelled);
+    StatusCode::OK.into_response()
 }
 
 pub(crate) async fn pause_run(
@@ -287,4 +258,11 @@ pub(crate) async fn update_workflow_schedule(
     }
 
     StatusCode::OK.into_response()
+}
+
+fn broadcast_run(api: &ApiServer, run_id: Uuid, status: RunStatus) {
+    let _ = api.broadcast_tx.send(StateUpdate::RunUpdated {
+        run_id: run_id.to_string(),
+        status: status.as_str().to_string(),
+    });
 }

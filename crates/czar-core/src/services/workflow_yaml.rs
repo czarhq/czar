@@ -143,7 +143,7 @@ pub async fn apply_workflow_yaml(
 
     let existing = match db.get_workflow(&definition.name).await {
         Ok(workflow) => Some(workflow),
-        Err(err) if is_not_found_error(&err) => None,
+        Err(err) if crate::database::is_not_found(&err) => None,
         Err(err) => return Err(WorkflowServiceError::Storage(err)),
     };
 
@@ -229,9 +229,4 @@ fn compute_content_hash(tasks_json: &serde_json::Value) -> String {
     let mut hasher = Sha256::new();
     hasher.update(canonical.as_bytes());
     hex::encode(hasher.finalize())
-}
-
-fn is_not_found_error(err: &anyhow::Error) -> bool {
-    let msg = err.to_string().to_lowercase();
-    msg.contains("row not found") || msg.contains("no rows") || msg.contains("not found")
 }

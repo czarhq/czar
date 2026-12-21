@@ -1,0 +1,93 @@
+//! The shared Run and schedule commands (czar_core::services::commands),
+//! against SQLite. The API and the CLI both call these.
+
+use anyhow::Result;
+use std::sync::Arc;
+
+use czar_core::database::{
+    NewTask, NewWorkflowTask, RunRepository, TaskRepository, WorkflowRepository,
+    WorkflowSnapshotRepository,
+};
+use czar_core::models::{RunStatus, TaskStatus, Workflow};
+use czar_core::services::commands;
+use czar_store::SqliteDatabase;
+
+#[tokio::test]
+async fn cancel_records_cancelled_task_states() -> Result<()> {
+    let db = setup().await?;
+    let workflow = create_workflow(&db, "cancel_states").await?;
+    let run = db.create_run(workflow.id, "test").await?;
+    db.batch_create_dag_tasks(run.id, &[new_task(0, "a", &[]), new_task(1, "b", &["a"])])
+        .await?;
+
+    commands::cancel_run(&*db, run.id).await?;
+
+    assert_eq!(db.get_run(run.id).await?.status(), RunStatus::Cancelled);
+    let states = db.list_workflow_task_states(workflow.id).await?;
+    let mut names: Vec<_> = states
+        .iter()
+        .filter(|state| state.last_status == TaskStatus::Cancelled)
+        .map(|state| state.task_name.as_str())
+        .collect();
+    names.sort();
+    assert_eq!(names, ["a", "b"]);
+    Ok(())
+}
+
+async fn setup() -> Result<Arc<SqliteDatabase>> {
+    let db = Arc::new(SqliteDatabase::new(":memory:").await?);
+    db.run_migrations().await?;
+    Ok(db)
+}
+
+/// A Workflow `first` → `second`, applied with its YAML.
+async fn create_workflow(db: &SqliteDatabase, name: &str) -> Result<Workflow> {
+    let workflow = db
+        .create_workflow(name, None, "dag", "local", "local", "dag", None, None)
+        .await?;
+    let tasks = vec![
+        NewWorkflowTask {
+            task_index: 0,
+            task_name: "first".to_string(),
+            executor_type: "process".to_string(),
+            depends_on: vec![],
+            params: serde_json::json!({"command": "echo first"}),
+            signature: None,
+        },
+        NewWorkflowTask {
+            task_index: 1,
+            task_name: "second".to_string(),
+            executor_type: "process".to_string(),
+            depends_on: vec!["first".to_string()],
+            params: serde_json::json!({"command": "echo second"}),
+            signature: None,
+        },
+    ];
+    db.create_workflow_tasks(workflow.id, &tasks).await?;
+    let source_yaml = format!(
+        "name: {name}\ntasks:\n  first:\n    executor: process\n    command: echo first\n  second:\n    executor: process\n    command: echo second\n    depends_on: [first]\n"
+    );
+    let snapshot = db
+        .create_or_get_snapshot(
+            workflow.id,
+            &format!("snapshot-{name}"),
+            serde_json::to_value(&tasks)?,
+            Some(source_yaml),
+        )
+        .await?;
+    db.update_workflow_snapshot(workflow.id, snapshot.id)
+        .await?;
+    db.get_workflow(name).await
+}
+
+fn new_task(index: i32, name: &str, depends_on: &[&str]) -> NewTask {
+    NewTask {
+        task_index: index,
+        task_name: name.to_string(),
+        executor_type: "process".to_string(),
+        depends_on: depends_on.iter().map(|dep| dep.to_string()).collect(),
+        params: serde_json::json!({"command": "echo ok"}),
+        max_retries: 0,
+        timeout_seconds: Some(1),
+    }
+}
