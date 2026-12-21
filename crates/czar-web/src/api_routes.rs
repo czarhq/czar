@@ -21,7 +21,7 @@ use crate::api::{ApiServer, fmt_time, is_not_found};
 mod api_routes_control;
 mod api_routes_start_run;
 pub(crate) use api_routes_control::{
-    cancel_run, pause_run, pause_task, resume_run, resume_task, update_workflow_schedule,
+    cancel_run, pause_run, pause_task, resume_run, resume_task, retry_run, update_workflow_schedule,
 };
 pub(crate) use api_routes_start_run::start_run;
 

@@ -1037,6 +1037,7 @@ dependencies = [
  "chrono",
  "clap",
  "czar-core",
+ "czar-executors",
  "czar-store",
  "futures",
  "hex",

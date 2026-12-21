@@ -4,7 +4,7 @@ use axum::{
     http::StatusCode,
     response::IntoResponse,
 };
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use czar_core::models::{RunStatus, TaskStatus};
@@ -56,6 +56,36 @@ pub(crate) async fn resume_run(
         Err(err) => return command_error_response(err),
     }
     StatusCode::OK.into_response()
+}
+
+#[derive(Default, Deserialize)]
+pub(crate) struct RetryRunRequest {
+    /// Retry from this Task (a name or id) only.
+    #[serde(default)]
+    task: Option<String>,
+}
+
+#[derive(Default, Serialize)]
+pub(crate) struct RetryRunResponse {
+    tasks_reset: Vec<String>,
+}
+
+pub(crate) async fn retry_run(
+    State(api): State<ApiServer>,
+    Path(id): Path<String>,
+    payload: Option<Json<RetryRunRequest>>,
+) -> impl IntoResponse {
+    let Ok(run_id) = Uuid::parse_str(&id) else {
+        return StatusCode::BAD_REQUEST.into_response();
+    };
+    let task = payload.and_then(|Json(request)| request.task);
+    match commands::retry_run(&*api.db, run_id, task.as_deref()).await {
+        Ok(tasks_reset) => {
+            broadcast_run(&api, run_id, RunStatus::Pending);
+            Json(RetryRunResponse { tasks_reset }).into_response()
+        }
+        Err(err) => command_error_response(err),
+    }
 }
 
 pub(crate) async fn pause_task(

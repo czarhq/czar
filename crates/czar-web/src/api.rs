@@ -32,7 +32,7 @@ pub use crate::api_helpers::{fmt_time, is_not_found};
 use crate::api_realtime::websocket_handler;
 use crate::api_routes::{
     cancel_run, list_runs, list_workflows, pause_run, pause_task, resume_run, resume_task,
-    start_run, update_workflow_schedule, workflow_detail, workflow_task_states,
+    retry_run, start_run, update_workflow_schedule, workflow_detail, workflow_task_states,
 };
 use crate::handlers::workflow_definitions_root;
 
@@ -171,6 +171,7 @@ pub fn build_router_with_ui_bundle(api: ApiServer, ui_bundle: Option<UiBundle>) 
         .route("/runs/{id}/cancel", axum::routing::post(cancel_run))
         .route("/runs/{id}/pause", axum::routing::post(pause_run))
         .route("/runs/{id}/resume", axum::routing::post(resume_run))
+        .route("/runs/{id}/retry", axum::routing::post(retry_run))
         .route("/tasks/{id}/pause", axum::routing::post(pause_task))
         .route("/tasks/{id}/resume", axum::routing::post(resume_task))
         .route(

@@ -47,6 +47,7 @@ czar-core = { workspace = true, features = ["sqlx"] }
 czar-store = { workspace = true }
 
 [dev-dependencies]
+czar-executors = { workspace = true, features = ["process"] }
 czar-store = { workspace = true, features = ["sqlite"] }
 tower = { workspace = true }
 tokio-tungstenite = "0.30"
